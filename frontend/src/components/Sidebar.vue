@@ -86,6 +86,18 @@
     </template>
 
     <div
+      v-if="isFiles && selectedEntries.length > 0"
+      class="selection-summary"
+    >
+      <p class="selection-count">
+        {{ $t("prompts.filesSelected", { count: selectedEntries.length }) }}
+      </p>
+      <p v-if="selectedSize > 0" class="selection-size">
+        {{ prettyBytes(selectedSize, { binary: true }) }}
+      </p>
+    </div>
+
+    <div
       class="credits"
       v-if="isFiles && !disableUsedPercentage"
       style="width: 90%; margin: 2em 2.5em 3em 2.5em"
@@ -150,7 +162,11 @@ export default {
   inject: ["$showError"],
   computed: {
     ...mapState(useAuthStore, ["user", "isLoggedIn"]),
-    ...mapState(useFileStore, ["isFiles", "reload"]),
+    ...mapState(useFileStore, [
+      "isFiles",
+      "reload",
+      "selectedEntries",
+    ]),
     ...mapState(useLayoutStore, ["currentPromptName"]),
     active() {
       return this.currentPromptName === "sidebar";
@@ -161,8 +177,15 @@ export default {
     disableExternal: () => disableExternal,
     disableUsedPercentage: () => disableUsedPercentage,
     canLogout: () => !noAuth && (loginPage || logoutPage !== "/login"),
+    selectedSize() {
+      return this.selectedEntries.reduce(
+        (total, entry) => total + (entry.isDir ? 0 : entry.size),
+        0
+      );
+    },
   },
   methods: {
+    prettyBytes,
     ...mapActions(useLayoutStore, ["closeHovers", "showHover"]),
     abortOngoingFetchUsage() {
       this.usageAbortController.abort();
@@ -220,3 +243,23 @@ export default {
   },
 };
 </script>
+<style scoped>
+.selection-summary {
+  margin: 1em 1em 0;
+  padding: 0.75em;
+  border-radius: 4px;
+  background: var(--surfaceSecondary);
+  color: var(--textPrimary);
+  font-size: 0.85em;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.selection-summary p {
+  margin: 0;
+}
+
+.selection-size {
+  color: var(--textSecondary);
+}
+</style>

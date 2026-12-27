@@ -132,9 +132,9 @@ func createPreview(imgSvc ImgService, fileCache FileCache,
 		height = 1080
 		options = append(options, img.WithMode(img.ResizeModeFit), img.WithQuality(img.QualityMedium))
 	case PreviewSizeThumb:
-		width = 256
-		height = 256
-		options = append(options, img.WithMode(img.ResizeModeFill), img.WithQuality(img.QualityLow), img.WithFormat(img.FormatJpeg))
+		width = 512
+		height = 512
+		options = append(options, img.WithMode(img.ResizeModeFill), img.WithQuality(img.QualityHigh), img.WithFormat(img.FormatJpeg))
 	default:
 		return nil, img.ErrUnsupportedFormat
 	}
@@ -154,6 +154,9 @@ func createPreview(imgSvc ImgService, fileCache FileCache,
 	return buf.Bytes(), nil
 }
 
+// Bump when thumbnail rendering changes so cached previews are regenerated.
+const previewCacheVersion = 2
+
 func previewCacheKey(f *files.FileInfo, previewSize PreviewSize) string {
-	return fmt.Sprintf("%x%x%x", f.RealPath(), f.ModTime.Unix(), previewSize)
+	return fmt.Sprintf("%x%x%x%d", f.RealPath(), f.ModTime.Unix(), previewSize, previewCacheVersion)
 }

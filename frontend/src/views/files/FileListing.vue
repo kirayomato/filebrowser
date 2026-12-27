@@ -470,10 +470,6 @@
           <span v-if="flatDeep" class="flat-scope">
             · {{ t("files.flat.recursive") }}
           </span>
-          <span v-if="flatSelectedCount > 0" class="flat-selected-info">
-            · {{ t("prompts.filesSelected", flatSelectedCount) }}
-            · {{ filesize(flatSelectedSize) }}
-          </span>
         </p>
       </div>
       <div
@@ -1044,14 +1040,6 @@ const clearFlatSelection = () => {
 const isFlatSelected = (entry: RecursiveEntry): boolean =>
   flatSelected.value.has(entry.path);
 
-const toggleFlatSelected = (entry: RecursiveEntry) => {
-  const next = new Set(flatSelected.value);
-  if (next.has(entry.path)) next.delete(entry.path);
-  else next.add(entry.path);
-  flatSelected.value = next;
-  syncFlatSelection();
-};
-
 const onFlatCheckClick = (event: MouseEvent, entry: RecursiveEntry) => {
   event.preventDefault();
   const next = new Set(flatSelected.value);
@@ -1077,16 +1065,22 @@ const onFlatCheckClick = (event: MouseEvent, entry: RecursiveEntry) => {
     }
   }
   flatLastChecked.value = entry.path;
-  toggleFlatSelected(entry);
+  if (event.ctrlKey || event.metaKey) {
+    if (next.has(entry.path)) next.delete(entry.path);
+    else next.add(entry.path);
+  } else if (next.has(entry.path)) {
+    if (next.size > 1) {
+      next.clear();
+      next.add(entry.path);
+    } else {
+      next.delete(entry.path);
+    }
+  } else {
+    next.add(entry.path);
+  }
+  flatSelected.value = next;
+  syncFlatSelection();
 };
-
-const flatSelectedCount = computed(() => fileStore.selectedEntries.length);
-const flatSelectedSize = computed(() =>
-  fileStore.selectedEntries.reduce(
-    (total, entry) => total + (entry.isDir ? 0 : entry.size),
-    0
-  )
-);
 
 const flatAllSelected = computed(
   () =>
@@ -2201,10 +2195,6 @@ const handleEmptyAreaClick = (e: MouseEvent) => {
 }
 
 .flat-scope {
-  color: var(--textSecondary);
-}
-
-.flat-selected-info {
   color: var(--textSecondary);
 }
 
