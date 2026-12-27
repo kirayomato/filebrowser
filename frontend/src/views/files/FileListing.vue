@@ -147,7 +147,7 @@
       <div
         v-if="flatMode"
         id="flat-listing"
-        :style="{ '--flat-thumb-size': `${flatThumbSize}px` }"
+        :style="{ '--flat-thumb-size': `${flatThumbSizePx}px` }"
       >
         <div v-if="flatPickerOpen" class="flat-picker">
           <p class="message">{{ t("files.flat.pickFolder") }}</p>
@@ -199,15 +199,18 @@
             :aria-label="t('search.search')"
             @keyup.enter="fetchFlat"
           />
-          <select
+          <input
             v-if="enableThumbs"
-            v-model="flatThumbSize"
+            v-model.number="flatThumbSize"
+            class="flat-thumb-size"
+            type="number"
+            :min="flatThumbMin"
+            :max="flatThumbMax"
+            :title="t('files.flat.thumbSize')"
+            :placeholder="t('files.flat.thumbSize')"
             :aria-label="t('files.flat.thumbSize')"
-          >
-            <option v-for="size in flatThumbSizes" :key="size" :value="size">
-              {{ size }}
-            </option>
-          </select>
+            @change="clampFlatThumbSize"
+          />
           <select
             v-model="flatFilter.type"
             :aria-label="t('files.flat.allTypes')"
@@ -360,11 +363,13 @@
                   :to="flatURL(entry)"
                   :target="entry.isDir ? undefined : '_blank'"
                 >
-                  <label class="flat-check" @click.stop>
+                  <label
+                    class="flat-check"
+                    @click.stop="onFlatCheckClick($event, entry)"
+                  >
                     <input
                       type="checkbox"
                       :checked="isFlatSelected(entry)"
-                      @change="toggleFlatSelected(entry)"
                     />
                   </label>
                   <span class="name">
@@ -397,6 +402,10 @@
           {{ flatEntries.length }} {{ t("files.flat.count") }}
           <span v-if="flatDeep" class="flat-scope">
             · {{ t("files.flat.recursive") }}
+          </span>
+          <span v-if="flatSelectedCount > 0" class="flat-selected-info">
+            · {{ t("prompts.filesSelected", flatSelectedCount) }}
+            · {{ filesize(flatSelectedSize) }}
           </span>
         </p>
       </div>
@@ -672,13 +681,25 @@ const flatFilter = reactive({
   after: "",
   before: "",
 });
+const flatThumbMin = 16;
+const flatThumbMax = 200;
 const flatThumbSize = ref<number>(40);
+const flatThumbSizePx = computed(() => {
+  const raw = flatThumbSize.value as number | string;
+  const size = Number(raw);
+  if (raw === "" || !Number.isFinite(size)) return 40;
+  return Math.min(flatThumbMax, Math.max(flatThumbMin, Math.round(size)));
+});
+const clampFlatThumbSize = () => {
+  flatThumbSize.value = flatThumbSizePx.value;
+};
 // false 表示只列根目录下一层，true 表示递归整棵子树。
 const flatDeep = ref<boolean>(false);
 const flatPickerOpen = ref<boolean>(false);
 const flatScrollTop = ref(0);
 const flatScanRoots = shallowRef<string[]>([]);
 const flatSelected = shallowRef<Set<string>>(new Set());
+const flatLastChecked = ref<string | null>(null);
 const flatCache = new Map<string, FlatItem[]>();
 let flatController = new AbortController();
 
@@ -750,8 +771,7 @@ const flushPending = throttle(() => {
   applyFlatSort();
 }, 1000);
 
-const flatThumbSizes = [24, 40, 64];
-const flatRowHeight = computed(() => flatThumbSize.value + 16);
+const flatRowHeight = computed(() => flatThumbSizePx.value + 16);
 const flatOverscan = 6;
 const flatScroll = ref<HTMLElement | null>(null);
 const flatViewportHeight = ref(window.innerHeight - 220);
@@ -884,6 +904,7 @@ const syncFlatSelection = () => {
 
 const clearFlatSelection = () => {
   flatSelected.value = new Set();
+  flatLastChecked.value = null;
   fileStore.flatSelected = [];
 };
 
@@ -898,6 +919,42 @@ const toggleFlatSelected = (entry: RecursiveEntry) => {
   syncFlatSelection();
 };
 
+const onFlatCheckClick = (event: MouseEvent, entry: RecursiveEntry) => {
+  event.preventDefault();
+  const next = new Set(flatSelected.value);
+  if (event.shiftKey && flatLastChecked.value) {
+    const anchor = flatEntries.value.findIndex(
+      (item) => item.path === flatLastChecked.value
+    );
+    const current = flatEntries.value.findIndex(
+      (item) => item.path === entry.path
+    );
+    if (anchor !== -1 && current !== -1) {
+      const start = Math.min(anchor, current);
+      const end = Math.max(anchor, current);
+      const checked = !next.has(entry.path);
+      for (let i = start; i <= end; i++) {
+        const path = flatEntries.value[i].path;
+        if (checked) next.add(path);
+        else next.delete(path);
+      }
+      flatSelected.value = next;
+      syncFlatSelection();
+      return;
+    }
+  }
+  flatLastChecked.value = entry.path;
+  toggleFlatSelected(entry);
+};
+
+const flatSelectedCount = computed(() => fileStore.selectedEntries.length);
+const flatSelectedSize = computed(() =>
+  fileStore.selectedEntries.reduce(
+    (total, entry) => total + (entry.isDir ? 0 : entry.size),
+    0
+  )
+);
+
 const flatAllSelected = computed(
   () =>
     flatEntries.value.length > 0 &&
@@ -905,6 +962,7 @@ const flatAllSelected = computed(
 );
 
 const toggleFlatSelectAll = () => {
+  flatLastChecked.value = null;
   flatSelected.value = flatAllSelected.value
     ? new Set()
     : new Set(flatEntries.value.map((entry) => entry.path));
@@ -1997,6 +2055,10 @@ const handleEmptyAreaClick = (e: MouseEvent) => {
   color: var(--textSecondary);
 }
 
+.flat-selected-info {
+  color: var(--textSecondary);
+}
+
 .flat-filters {
   display: flex;
   flex-wrap: wrap;
@@ -2016,6 +2078,10 @@ const handleEmptyAreaClick = (e: MouseEvent) => {
 
 .flat-filters .flat-size {
   width: 7em;
+}
+
+.flat-filters .flat-thumb-size {
+  width: 4.5em;
 }
 
 .flat-dash {
@@ -2059,6 +2125,9 @@ const handleEmptyAreaClick = (e: MouseEvent) => {
   display: flex;
   align-items: center;
   justify-content: center;
+  align-self: stretch;
+  margin-left: -0.75em;
+  padding-left: 0.75em;
   cursor: pointer;
 }
 
