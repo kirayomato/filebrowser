@@ -147,7 +147,10 @@
       <div
         v-if="flatMode"
         id="flat-listing"
-        :style="{ '--flat-thumb-size': `${flatThumbSizePx}px` }"
+        :style="{
+          '--flat-thumb-size': `${flatThumbSizePx}px`,
+          '--flat-cover-size': `${flatCoverSize}px`,
+        }"
       >
         <div v-if="flatPickerOpen" class="flat-picker">
           <p class="message">{{ t("files.flat.pickFolder") }}</p>
@@ -285,7 +288,7 @@
           </button>
         </div>
 
-        <div class="item header flat-row">
+        <div v-if="!flatGallery" class="item header flat-row">
           <label class="flat-check">
             <input
               type="checkbox"
@@ -350,7 +353,71 @@
             class="flat-scroll"
             @scroll.passive="onFlatScroll"
           >
-            <div class="flat-spacer" :style="{ height: `${flatTotalHeight}px` }">
+            <template v-if="flatGallery">
+              <div
+                class="flat-spacer"
+                :style="{ height: `${flatGalleryTotalHeight}px` }"
+              >
+                <div
+                  class="flat-window"
+                  :style="{
+                    transform: `translateY(${flatGalleryOffsetY}px)`,
+                  }"
+                >
+                  <div
+                    v-for="(row, rowIndex) in flatGalleryRows"
+                    :key="rowIndex"
+                    class="flat-gallery-row"
+                    :style="{
+                      gridTemplateColumns: `repeat(${flatGalleryColumns}, minmax(0, 1fr))`,
+                    }"
+                  >
+                    <router-link
+                      v-for="entry in row"
+                      :key="entry.path"
+                      class="item flat-card"
+                      :class="{ 'flat-selected': isFlatSelected(entry) }"
+                      :to="flatURL(entry)"
+                      :target="entry.isDir ? undefined : '_blank'"
+                    >
+                      <div class="flat-card-preview">
+                        <img
+                          v-if="enableThumbs && isFlatImage(entry)"
+                          v-lazy="flatThumbnailUrl(entry)"
+                          :alt="entry.name"
+                        />
+                        <i v-else class="material-icons">{{
+                          flatIcon(entry)
+                        }}</i>
+                      </div>
+                      <label
+                        class="flat-card-check"
+                        @click.stop="onFlatCheckClick($event, entry)"
+                      >
+                        <input
+                          type="checkbox"
+                          :checked="isFlatSelected(entry)"
+                        />
+                      </label>
+                      <div class="flat-card-caption">
+                        <p class="flat-card-name" :title="entry.name">
+                          {{ entry.name }}
+                        </p>
+                        <p class="flat-card-info">
+                          {{ relativePath(entry) }} ·
+                          {{ entry.isDir ? "—" : filesize(entry.size) }}
+                        </p>
+                      </div>
+                    </router-link>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <div
+              v-else
+              class="flat-spacer"
+              :style="{ height: `${flatTotalHeight}px` }"
+            >
               <div
                 class="flat-window"
                 :style="{ transform: `translateY(${flatOffsetY}px)` }"
@@ -667,6 +734,7 @@ interface FlatItem {
 // Kept at module level so leaving the listing for a preview and coming back
 // restores the same view without another full walk.
 const flatMode = ref<boolean>(false);
+const flatGallery = ref<boolean>(false);
 const flatRaw = shallowRef<FlatItem[]>([]);
 const flatEntries = shallowRef<RecursiveEntry[]>([]);
 const flatLoading = ref<boolean>(false);
@@ -792,6 +860,71 @@ const visibleFlatEntries = computed(() => {
 
 const flatOffsetY = computed(() => flatStartIndex.value * flatRowHeight.value);
 const flatTotalHeight = computed(() => flatEntries.value.length * flatRowHeight.value);
+
+const flatGalleryGap = 12;
+const flatGalleryOverscan = 2;
+const flatScrollWidth = ref<number>(Math.max(320, window.innerWidth - 48));
+const flatCoverSize = computed(() =>
+  Math.min(480, Math.max(96, flatThumbSizePx.value * 4))
+);
+const flatGalleryColumns = computed(() => {
+  const minCardWidth = Math.round(flatCoverSize.value * 1.4);
+  return Math.max(
+    1,
+    Math.floor(
+      (flatScrollWidth.value + flatGalleryGap) / (minCardWidth + flatGalleryGap)
+    )
+  );
+});
+const flatGalleryRowHeight = computed(
+  () => flatCoverSize.value + flatGalleryGap
+);
+const flatGalleryStartRow = computed(() =>
+  Math.max(
+    0,
+    Math.floor(flatScrollTop.value / flatGalleryRowHeight.value) - flatGalleryOverscan
+  )
+);
+const flatGalleryRows = computed(() => {
+  const columns = flatGalleryColumns.value;
+  const count =
+    Math.ceil(flatViewportHeight.value / flatGalleryRowHeight.value) +
+    flatGalleryOverscan * 2;
+  const rows: RecursiveEntry[][] = [];
+  for (
+    let row = flatGalleryStartRow.value;
+    row < flatGalleryStartRow.value + count;
+    row++
+  ) {
+    const start = row * columns;
+    if (start >= flatEntries.value.length) break;
+    rows.push(flatEntries.value.slice(start, start + columns));
+  }
+  return rows;
+});
+const flatGalleryOffsetY = computed(
+  () => flatGalleryStartRow.value * flatGalleryRowHeight.value
+);
+const flatGalleryTotalHeight = computed(
+  () =>
+    Math.ceil(flatEntries.value.length / flatGalleryColumns.value) *
+    flatGalleryRowHeight.value
+);
+
+let flatResizeObserver: ResizeObserver | null = null;
+watch(flatScroll, (el) => {
+  flatResizeObserver?.disconnect();
+  flatResizeObserver = null;
+  if (!el) return;
+  if (el.clientWidth > 0) flatScrollWidth.value = el.clientWidth;
+  if (typeof ResizeObserver === "undefined") return;
+  flatResizeObserver = new ResizeObserver(() => {
+    if (flatScroll.value?.clientWidth) {
+      flatScrollWidth.value = flatScroll.value.clientWidth;
+    }
+  });
+  flatResizeObserver.observe(el);
+});
 
 const fetchFlat = async () => {
   const roots = dedupeRoots(flatScanRoots.value);
@@ -1271,6 +1404,7 @@ const pathIcon = computed(() => {
 });
 
 const viewIcon = computed(() => {
+  if (flatMode.value) return flatGallery.value ? "view_list" : "view_module";
   const icons = {
     list: "view_module",
     mosaic: "grid_view",
@@ -1365,6 +1499,8 @@ onBeforeUnmount(() => {
   flushPending.cancel();
   pendingFlat = [];
   flatController.abort();
+  flatResizeObserver?.disconnect();
+  flatResizeObserver = null;
 
   // Remove event listeners before destroying this page.
   window.removeEventListener("keydown", keyEvent);
@@ -1863,6 +1999,19 @@ const download = () => {
 const switchView = async () => {
   layoutStore.closeHovers();
 
+  if (flatMode.value) {
+    flatGallery.value = !flatGallery.value;
+    flatScrollTop.value = 0;
+    await nextTick();
+    if (flatScroll.value) {
+      flatScroll.value.scrollTop = 0;
+      if (flatScroll.value.clientWidth > 0) {
+        flatScrollWidth.value = flatScroll.value.clientWidth;
+      }
+    }
+    return;
+  }
+
   const modes = {
     list: "mosaic",
     mosaic: "mosaic gallery",
@@ -2102,6 +2251,103 @@ const handleEmptyAreaClick = (e: MouseEvent) => {
   top: 0;
   left: 0;
   right: 0;
+}
+
+.flat-gallery-row {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.flat-card {
+  position: relative;
+  display: block;
+  height: var(--flat-cover-size, 160px);
+  overflow: hidden;
+  border: 1px solid var(--divider);
+  border-radius: 4px;
+  background: var(--surfaceSecondary);
+  color: #fff;
+  text-decoration: none;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.flat-card:hover {
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.12),
+    0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+.flat-card.flat-selected {
+  box-shadow: 0 0 0 2px var(--blue);
+}
+
+.flat-card-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: var(--surfaceSecondary);
+}
+
+.flat-card-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.flat-card-preview i {
+  font-size: calc(var(--flat-cover-size, 160px) * 0.34);
+  color: var(--iconPrimary);
+}
+
+.flat-card-check {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5em;
+  height: 2.5em;
+  cursor: pointer;
+}
+
+.flat-card-check input {
+  margin: 0;
+  cursor: pointer;
+}
+
+.flat-card-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0.5em 0.6em;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0));
+  color: #fff;
+}
+
+.flat-card-caption p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flat-card-name {
+  font-size: 0.95em;
+  font-weight: 500;
+}
+
+.flat-card-info {
+  font-size: 0.8em;
+  opacity: 0.85;
 }
 
 .flat-row {
